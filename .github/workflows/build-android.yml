@@ -2,18 +2,12 @@ name: Build Android APK — AxevLab3 Offline
 
 on:
   workflow_dispatch:
-    inputs:
-      debug_enabled:
-        description: 'Enable tmate SSH debug session'
-        required: false
-        default: 'false'
 
 env:
   NODE_VERSION: '20'
   JAVA_VERSION: '17'
   ANDROID_COMPILE_SDK: '34'
   ANDROID_BUILD_TOOLS: '34.0.0'
-  ANDROID_SDK_TOOLS: '11076708'
 
 jobs:
   build-apk:
@@ -33,7 +27,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
 
       # ── 3. Java ───────────────────────────────────────────────────────────────
       - name: Setup Java ${{ env.JAVA_VERSION }}
@@ -57,7 +50,7 @@ jobs:
 
       # ── 5. Install npm dependencies (Capacitor) ───────────────────────────────
       - name: Install npm dependencies
-        run: npm ci
+        run: npm install
 
       # ── 6. Verify source assets ───────────────────────────────────────────────
       - name: Verify source assets exist
@@ -113,7 +106,7 @@ jobs:
           echo "=== www/ contents ==="
           find www/ -type f | sort
           echo ""
-          echo "=== Checking for remaining Google Fonts in www/ ==="
+          echo "=== Checking for Google Fonts in www/ ==="
           if grep -r "fonts.googleapis.com" www/ 2>/dev/null; then
             echo "WARNING: Google Fonts reference still present in www/"
           else
@@ -136,58 +129,43 @@ jobs:
         run: |
           echo "=== Android project structure ==="
           ls -la android/ || { echo "ERROR: android/ folder not created by cap sync"; exit 1; }
-          echo "=== Gradle wrapper ==="
           ls android/gradlew || { echo "ERROR: gradlew not found"; exit 1; }
           echo "=== AndroidManifest ==="
           cat android/app/src/main/AndroidManifest.xml
 
-      # ── 11. Patch AndroidManifest — remove INTERNET permission if present ─────
-      - name: Patch AndroidManifest — offline permissions
-        run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          # Capacitor adds INTERNET by default; we keep it for WebView local
-          # file serving but log it clearly. The app makes no external requests.
-          echo "=== Current permissions in AndroidManifest ==="
-          grep -i "permission" "$MANIFEST" || echo "(none)"
-          echo ""
-          echo "NOTE: INTERNET permission is retained because Android WebView"
-          echo "requires it for Capacitor's local HTTP server bridge."
-          echo "No actual internet requests are made by the app."
-
-      # ── 12. Make Gradle executable ────────────────────────────────────────────
+      # ── 11. Make Gradle executable ────────────────────────────────────────────
       - name: Make Gradle wrapper executable
         run: chmod +x android/gradlew
 
-      # ── 13. Build debug APK ───────────────────────────────────────────────────
+      # ── 12. Build debug APK ───────────────────────────────────────────────────
       - name: Build debug APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon --stacktrace
         env:
           GRADLE_OPTS: '-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx2048m'
 
-      # ── 14. Find and rename APK ───────────────────────────────────────────────
+      # ── 13. Find and rename APK ───────────────────────────────────────────────
       - name: Locate and rename APK
         run: |
           echo "=== Searching for APK ==="
           find android -name "*.apk" -type f | sort
-          
+
           APK_PATH=$(find android -name "app-debug.apk" -type f | head -1)
           if [ -z "$APK_PATH" ]; then
             APK_PATH=$(find android -name "*.apk" -type f | head -1)
           fi
-          
+
           if [ -z "$APK_PATH" ]; then
             echo "ERROR: No APK found after build"
             exit 1
           fi
-          
+
           echo "Found APK: $APK_PATH"
           mkdir -p output
           cp "$APK_PATH" output/AxevLab3-debug.apk
           ls -lh output/AxevLab3-debug.apk
-          echo "APK_PATH=output/AxevLab3-debug.apk" >> $GITHUB_ENV
 
-      # ── 15. Upload APK as artifact ────────────────────────────────────────────
+      # ── 14. Upload APK as artifact ────────────────────────────────────────────
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -196,7 +174,7 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-      # ── 16. Build summary ─────────────────────────────────────────────────────
+      # ── 15. Build summary ─────────────────────────────────────────────────────
       - name: Build summary
         run: |
           echo "## ✅ AxevLab3 Android Build Complete" >> $GITHUB_STEP_SUMMARY
@@ -204,18 +182,9 @@ jobs:
           echo "| Item | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|------|-------|" >> $GITHUB_STEP_SUMMARY
           echo "| App ID | \`com.axevlab3.microscope\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| App Name | AxevLab3 |" >> $GITHUB_STEP_SUMMARY
           echo "| Build type | Debug |" >> $GITHUB_STEP_SUMMARY
           APK_SIZE=$(du -sh output/AxevLab3-debug.apk 2>/dev/null | cut -f1 || echo "unknown")
           echo "| APK size | $APK_SIZE |" >> $GITHUB_STEP_SUMMARY
-          echo "| Node.js | ${{ env.NODE_VERSION }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Java | ${{ env.JAVA_VERSION }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Capacitor | 6.2.0 |" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Offline verification" >> $GITHUB_STEP_SUMMARY
-          echo "- ✓ Google Fonts CDN removed" >> $GITHUB_STEP_SUMMARY
-          echo "- ✓ All specimens bundled locally" >> $GITHUB_STEP_SUMMARY
-          echo "- ✓ No Supabase dependency" >> $GITHUB_STEP_SUMMARY
-          echo "- ✓ No external API calls" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Download the APK from the Artifacts section above.**" >> $GITHUB_STEP_SUMMARY
