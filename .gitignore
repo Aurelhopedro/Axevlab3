@@ -1,2 +1,15 @@
 .claude/
 *.local.json
+
+# Capacitor / Android build
+node_modules/
+www/
+android/
+output/
+OFFLINE-AUDIT-RESULTS.md
+
+# macOS
+.DS_Store
+
+# npm
+package-lock.json
