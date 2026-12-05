@@ -29,51 +29,40 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      # ── 4. Android SDK — manual install (reliable on ubuntu-latest) ───────────
-      - name: Install Android SDK command-line tools
+      # ── 4. Android SDK — manual install ───────────────────────────────────────
+      - name: Install Android SDK
         run: |
-          # Download command-line tools
           wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O cmdtools.zip
           mkdir -p $HOME/android-sdk/cmdline-tools
           unzip -q cmdtools.zip -d $HOME/android-sdk/cmdline-tools
           mv $HOME/android-sdk/cmdline-tools/cmdline-tools $HOME/android-sdk/cmdline-tools/latest
 
           export ANDROID_HOME=$HOME/android-sdk
-          export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools
-
           echo "ANDROID_HOME=$HOME/android-sdk" >> $GITHUB_ENV
           echo "$HOME/android-sdk/cmdline-tools/latest/bin" >> $GITHUB_PATH
           echo "$HOME/android-sdk/platform-tools" >> $GITHUB_PATH
 
-          # Accept licences
           yes | sdkmanager --sdk_root=$HOME/android-sdk --licenses || true
-
-          # Install required components
           sdkmanager --sdk_root=$HOME/android-sdk \
             "platforms;android-34" \
             "build-tools;34.0.0" \
             "platform-tools"
 
-          echo "Android SDK installed."
-          sdkmanager --sdk_root=$HOME/android-sdk --list_installed
+          echo "✓ Android SDK ready"
 
       # ── 5. Install npm dependencies ───────────────────────────────────────────
       - name: Install npm dependencies
         run: npm install
 
       # ── 6. Verify source assets ───────────────────────────────────────────────
-      - name: Verify source assets exist
+      - name: Verify source assets
         run: |
           required=(
             "index.html"
-            "assets/blood_smear.jpg"
-            "assets/malaria_smear.jpg"
-            "assets/onion_mitosis.jpg"
-            "assets/gram_stain.jpg"
-            "assets/urine_crystals.jpg"
-            "assets/histopathology.jpg"
-            "assets/stool.jpg"
-            "assets/semen.jpg"
+            "assets/blood_smear.jpg" "assets/malaria_smear.jpg"
+            "assets/onion_mitosis.jpg" "assets/gram_stain.jpg"
+            "assets/urine_crystals.jpg" "assets/histopathology.jpg"
+            "assets/stool.jpg" "assets/semen.jpg"
             "assets/cases/blood_schistocytes.jpg"
             "assets/cases/blood_sickle_cell.jpg"
             "assets/cases/urine_calcium_oxalate.jpg"
@@ -81,8 +70,7 @@ jobs:
           )
           missing=0
           for f in "${required[@]}"; do
-            if [ -f "$f" ]; then echo "  ✓ $f"
-            else echo "  ✗ MISSING: $f"; missing=$((missing+1)); fi
+            [ -f "$f" ] && echo "  ✓ $f" || { echo "  ✗ MISSING: $f"; missing=$((missing+1)); }
           done
           [ $missing -gt 0 ] && { echo "ERROR: $missing asset(s) missing"; exit 1; }
           echo "All assets present."
@@ -108,7 +96,12 @@ jobs:
           grep -r "fonts.googleapis.com" www/ && echo "WARNING: Google Fonts still present" || echo "✓ No Google Fonts CDN"
           grep -ri "supabase" www/ && echo "WARNING: Supabase still present" || echo "✓ No Supabase"
 
-      # ── 9. Capacitor sync ────────────────────────────────────────────────────
+      # ── 9. Capacitor: add android platform, then sync ─────────────────────────
+      - name: Capacitor add android platform
+        run: npx cap add android
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+
       - name: Capacitor sync android
         run: npx cap sync android
         env:
@@ -147,5 +140,5 @@ jobs:
       - name: Build summary
         run: |
           SIZE=$(du -sh output/AxevLab3-debug.apk | cut -f1)
-          echo "## ✅ AxevLab3 APK ready — $SIZE" >> $GITHUB_STEP_SUMMARY
-          echo "Download **AxevLab3-Offline-Android** from the Artifacts section." >> $GITHUB_STEP_SUMMARY
+          echo "## ✅ AxevLab3 APK — $SIZE" >> $GITHUB_STEP_SUMMARY
+          echo "Download **AxevLab3-Offline-Android** from Artifacts." >> $GITHUB_STEP_SUMMARY
