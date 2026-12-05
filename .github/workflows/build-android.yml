@@ -7,59 +7,71 @@ jobs:
   build-apk:
     name: Build AxevLab3 Debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
-      # ── 1. Checkout ───────────────────────────────────────────────────────────
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      # ── 2. Node.js ────────────────────────────────────────────────────────────
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      # ── 3. Java ───────────────────────────────────────────────────────────────
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      # ── 4. Android SDK — use pre-installed SDK on ubuntu-latest ───────────────
-      # ubuntu-latest runners already have Android SDK at $ANDROID_SDK_ROOT
-      - name: Configure Android SDK
+      # ── Android SDK setup ─────────────────────────────────────────────────────
+      # Install cmdline-tools into a well-known location, all in one shell
+      - name: Install Android SDK and build tools
+        shell: bash
         run: |
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-          echo "ANDROID_HOME=$ANDROID_HOME"
+          set -euo pipefail
 
-          # Use whichever var is set
-          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          echo "Using SDK at: $SDK"
+          SDK_ROOT="$HOME/android-sdk"
+          CMDTOOLS_URL="https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
 
-          # sdkmanager is in cmdline-tools or tools
-          SDKMANAGER=$(find "$SDK" -name "sdkmanager" -type f 2>/dev/null | head -1)
-          echo "sdkmanager found at: $SDKMANAGER"
+          mkdir -p "$SDK_ROOT/cmdline-tools"
+          wget -q "$CMDTOOLS_URL" -O /tmp/cmdtools.zip
+          unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools-extract
+          mv /tmp/cmdtools-extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+          rm /tmp/cmdtools.zip
 
-          # Accept licences
-          yes | "$SDKMANAGER" --licenses || true
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          export PATH="$PATH:$SDK_ROOT/cmdline-tools/latest/bin:$SDK_ROOT/platform-tools"
 
-          # Install build tools + platform
-          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
+          # Verify sdkmanager works
+          sdkmanager --version
 
-          echo "ANDROID_HOME=$SDK" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=$SDK" >> $GITHUB_ENV
+          # Accept licences non-interactively
+          yes | sdkmanager --licenses 2>/dev/null || true
 
-          echo "✓ Android SDK configured"
+          # Install required components
+          sdkmanager \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "platform-tools"
 
-      # ── 5. Install npm dependencies ───────────────────────────────────────────
+          # Persist env for subsequent steps
+          echo "ANDROID_HOME=$SDK_ROOT"       >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT"   >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools"          >> "$GITHUB_PATH"
+
+          echo "✓ Android SDK ready at $SDK_ROOT"
+          sdkmanager --list_installed
+
+      # ── npm ───────────────────────────────────────────────────────────────────
       - name: Install npm dependencies
         run: npm install
 
-      # ── 6. Verify source assets ───────────────────────────────────────────────
+      # ── Verify assets ─────────────────────────────────────────────────────────
       - name: Verify source assets
         run: |
           required=(
@@ -80,7 +92,7 @@ jobs:
           [ $missing -gt 0 ] && { echo "ERROR: $missing asset(s) missing"; exit 1; }
           echo "All assets present."
 
-      # ── 7. Offline audit ──────────────────────────────────────────────────────
+      # ── Offline audit ─────────────────────────────────────────────────────────
       - name: Run offline audit
         run: node scripts/offline-audit.js
 
@@ -91,7 +103,7 @@ jobs:
           path: OFFLINE-AUDIT-RESULTS.md
           if-no-files-found: ignore
 
-      # ── 8. Prepare www/ ───────────────────────────────────────────────────────
+      # ── Build www/ ────────────────────────────────────────────────────────────
       - name: Prepare offline www/ build
         run: node scripts/prepare-offline.js
 
@@ -101,20 +113,14 @@ jobs:
           grep -r "fonts.googleapis.com" www/ && echo "WARNING: Google Fonts still present" || echo "✓ No Google Fonts CDN"
           grep -ri "supabase" www/ && echo "WARNING: Supabase still present" || echo "✓ No Supabase"
 
-      # ── 9. Capacitor: add android platform, then sync ─────────────────────────
-      - name: Capacitor add android platform
+      # ── Capacitor ─────────────────────────────────────────────────────────────
+      - name: Capacitor add android
         run: npx cap add android
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}
 
       - name: Capacitor sync android
         run: npx cap sync android
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}
 
-      # ── 10. Build debug APK ───────────────────────────────────────────────────
+      # ── Gradle build ──────────────────────────────────────────────────────────
       - name: Make Gradle executable
         run: chmod +x android/gradlew
 
@@ -122,11 +128,9 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon --stacktrace
         env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}
           GRADLE_OPTS: '-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx2048m'
 
-      # ── 11. Collect APK ───────────────────────────────────────────────────────
+      # ── Collect APK ───────────────────────────────────────────────────────────
       - name: Locate and rename APK
         run: |
           find android -name "*.apk" | sort
