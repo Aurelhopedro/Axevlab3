@@ -2,6 +2,15 @@ name: Build Android APK — AxevLab3 Offline
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ master, main ]
+    paths:
+      - 'index.html'
+      - 'assets/**'
+      - 'scripts/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - '.github/workflows/build-android.yml'
 
 jobs:
   build-apk:
@@ -84,9 +93,9 @@ jobs:
           path: OFFLINE-AUDIT-RESULTS.md
           if-no-files-found: ignore
 
-      # CRITICAL: Patch index.html to remove CDN freeze BEFORE prepare-offline.js
-      # connectOptionalBackend() injects cdn.jsdelivr.net/supabase which hangs
-      # Android WebView in offline mode, blocking touch listener registration.
+      # CRITICAL: Patch index.html BEFORE prepare-offline.js
+      # connectOptionalBackend() injects cdn.jsdelivr.net/supabase which
+      # hangs Android WebView offline, blocking touch listener registration.
       - name: Patch Android CDN freeze (index.html)
         run: node scripts/patch-android.js index.html
 
@@ -98,26 +107,23 @@ jobs:
           echo "=== Files in www/ ==="
           find www/ -type f | sort
           echo ""
-          echo "=== CDN checks ==="
           FAIL=0
           if grep -qn "cdn.jsdelivr.net.*supabase" www/index.html 2>/dev/null; then
-            echo "FAIL: Supabase CDN still present in www/index.html"
+            echo "FAIL: Supabase CDN still present"
             FAIL=1
           else
-            echo "OK: No Supabase CDN in www/index.html"
+            echo "OK: No Supabase CDN"
           fi
           if grep -qn "fonts.googleapis.com" www/index.html 2>/dev/null; then
-            echo "FAIL: Google Fonts CDN still present in www/index.html"
+            echo "FAIL: Google Fonts CDN still present"
             FAIL=1
           else
-            echo "OK: No Google Fonts CDN in www/index.html"
+            echo "OK: No Google Fonts CDN"
           fi
-          echo ""
-          echo "=== Patch checks ==="
           if grep -qn "android-webview-patch" www/index.html 2>/dev/null; then
             echo "OK: Android WebView patch present"
           else
-            echo "FAIL: android-webview-patch not found in www/index.html"
+            echo "FAIL: android-webview-patch not found"
             FAIL=1
           fi
           if grep -qn "Promise.resolve(null)" www/index.html 2>/dev/null; then
@@ -127,7 +133,6 @@ jobs:
             FAIL=1
           fi
           [ $FAIL -eq 1 ] && exit 1
-          echo ""
           echo "All checks passed."
 
       - name: Capacitor add android
@@ -170,7 +175,7 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Fixes applied:**" >> $GITHUB_STEP_SUMMARY
           echo "- \`connectOptionalBackend()\` CDN removed → \`Promise.resolve(null)\`" >> $GITHUB_STEP_SUMMARY
-          echo "- Android WebView touch hardening injected (touchstart + error logging)" >> $GITHUB_STEP_SUMMARY
+          echo "- Android WebView touch hardening (touchstart + error logging)" >> $GITHUB_STEP_SUMMARY
           echo "- Google Fonts CDN removed → local font-face fallback" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Download **AxevLab3-Offline-Android** from Artifacts." >> $GITHUB_STEP_SUMMARY
