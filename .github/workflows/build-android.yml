@@ -26,52 +26,34 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      # ── Android SDK setup ─────────────────────────────────────────────────────
-      # Install cmdline-tools into a well-known location, all in one shell
+      # Android SDK setup
       - name: Install Android SDK and build tools
         shell: bash
         run: |
           set -euo pipefail
-
           SDK_ROOT="$HOME/android-sdk"
           CMDTOOLS_URL="https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
-
           mkdir -p "$SDK_ROOT/cmdline-tools"
           wget -q "$CMDTOOLS_URL" -O /tmp/cmdtools.zip
           unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools-extract
           mv /tmp/cmdtools-extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
           rm /tmp/cmdtools.zip
-
           export ANDROID_HOME="$SDK_ROOT"
           export ANDROID_SDK_ROOT="$SDK_ROOT"
           export PATH="$PATH:$SDK_ROOT/cmdline-tools/latest/bin:$SDK_ROOT/platform-tools"
-
-          # Verify sdkmanager works
           sdkmanager --version
-
-          # Accept licences non-interactively
           yes | sdkmanager --licenses 2>/dev/null || true
-
-          # Install required components
-          sdkmanager \
-            "platforms;android-34" \
-            "build-tools;34.0.0" \
-            "platform-tools"
-
-          # Persist env for subsequent steps
-          echo "ANDROID_HOME=$SDK_ROOT"       >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT"   >> "$GITHUB_ENV"
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          echo "ANDROID_HOME=$SDK_ROOT"            >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT"        >> "$GITHUB_ENV"
           echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/platform-tools"          >> "$GITHUB_PATH"
-
-          echo "✓ Android SDK ready at $SDK_ROOT"
+          echo "$SDK_ROOT/platform-tools"           >> "$GITHUB_PATH"
+          echo "Android SDK ready"
           sdkmanager --list_installed
 
-      # ── npm ───────────────────────────────────────────────────────────────────
       - name: Install npm dependencies
         run: npm install
 
-      # ── Verify assets ─────────────────────────────────────────────────────────
       - name: Verify source assets
         run: |
           required=(
@@ -87,12 +69,11 @@ jobs:
           )
           missing=0
           for f in "${required[@]}"; do
-            [ -f "$f" ] && echo "  ✓ $f" || { echo "  ✗ MISSING: $f"; missing=$((missing+1)); }
+            [ -f "$f" ] && echo "  OK $f" || { echo "  MISSING: $f"; missing=$((missing+1)); }
           done
           [ $missing -gt 0 ] && { echo "ERROR: $missing asset(s) missing"; exit 1; }
           echo "All assets present."
 
-      # ── Offline audit ─────────────────────────────────────────────────────────
       - name: Run offline audit
         run: node scripts/offline-audit.js
 
@@ -103,24 +84,58 @@ jobs:
           path: OFFLINE-AUDIT-RESULTS.md
           if-no-files-found: ignore
 
-      # ── Build www/ ────────────────────────────────────────────────────────────
+      # CRITICAL: Patch index.html to remove CDN freeze BEFORE prepare-offline.js
+      # connectOptionalBackend() injects cdn.jsdelivr.net/supabase which hangs
+      # Android WebView in offline mode, blocking touch listener registration.
+      - name: Patch Android CDN freeze (index.html)
+        run: node scripts/patch-android.js index.html
+
       - name: Prepare offline www/ build
         run: node scripts/prepare-offline.js
 
-      - name: Verify www/ output
+      - name: Verify www/ output — fail if CDN or patches missing
         run: |
+          echo "=== Files in www/ ==="
           find www/ -type f | sort
-          grep -r "fonts.googleapis.com" www/ && echo "WARNING: Google Fonts still present" || echo "✓ No Google Fonts CDN"
-          grep -ri "supabase" www/ && echo "WARNING: Supabase still present" || echo "✓ No Supabase"
+          echo ""
+          echo "=== CDN checks ==="
+          FAIL=0
+          if grep -qn "cdn.jsdelivr.net.*supabase" www/index.html 2>/dev/null; then
+            echo "FAIL: Supabase CDN still present in www/index.html"
+            FAIL=1
+          else
+            echo "OK: No Supabase CDN in www/index.html"
+          fi
+          if grep -qn "fonts.googleapis.com" www/index.html 2>/dev/null; then
+            echo "FAIL: Google Fonts CDN still present in www/index.html"
+            FAIL=1
+          else
+            echo "OK: No Google Fonts CDN in www/index.html"
+          fi
+          echo ""
+          echo "=== Patch checks ==="
+          if grep -qn "android-webview-patch" www/index.html 2>/dev/null; then
+            echo "OK: Android WebView patch present"
+          else
+            echo "FAIL: android-webview-patch not found in www/index.html"
+            FAIL=1
+          fi
+          if grep -qn "Promise.resolve(null)" www/index.html 2>/dev/null; then
+            echo "OK: connectOptionalBackend neutralised"
+          else
+            echo "FAIL: connectOptionalBackend CDN not neutralised"
+            FAIL=1
+          fi
+          [ $FAIL -eq 1 ] && exit 1
+          echo ""
+          echo "All checks passed."
 
-      # ── Capacitor ─────────────────────────────────────────────────────────────
       - name: Capacitor add android
         run: npx cap add android
 
       - name: Capacitor sync android
         run: npx cap sync android
 
-      # ── Gradle build ──────────────────────────────────────────────────────────
       - name: Make Gradle executable
         run: chmod +x android/gradlew
 
@@ -130,7 +145,6 @@ jobs:
         env:
           GRADLE_OPTS: '-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx2048m'
 
-      # ── Collect APK ───────────────────────────────────────────────────────────
       - name: Locate and rename APK
         run: |
           find android -name "*.apk" | sort
@@ -152,5 +166,11 @@ jobs:
       - name: Build summary
         run: |
           SIZE=$(du -sh output/AxevLab3-debug.apk | cut -f1)
-          echo "## ✅ AxevLab3 APK — $SIZE" >> $GITHUB_STEP_SUMMARY
+          echo "## AxevLab3 APK — $SIZE" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Fixes applied:**" >> $GITHUB_STEP_SUMMARY
+          echo "- \`connectOptionalBackend()\` CDN removed → \`Promise.resolve(null)\`" >> $GITHUB_STEP_SUMMARY
+          echo "- Android WebView touch hardening injected (touchstart + error logging)" >> $GITHUB_STEP_SUMMARY
+          echo "- Google Fonts CDN removed → local font-face fallback" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
           echo "Download **AxevLab3-Offline-Android** from Artifacts." >> $GITHUB_STEP_SUMMARY
