@@ -13,18 +13,17 @@ let html = fs.readFileSync(FILE, 'utf8');
 // FIX 1: Neutralise connectOptionalBackend() using brace-counting.
 // The function body contains nested arrow functions with their own braces,
 // so a simple greedy/lazy regex stops at the wrong closing brace.
-// Strategy: find the function declaration, then count braces to find the
+// Strategy: find the function declaration, count braces to find the
 // matching outer closing brace, then replace the whole block.
 (function patchCOB() {
   var DECL = 'function connectOptionalBackend()';
   var idx = html.indexOf(DECL);
   if (idx === -1) {
-    // Already patched or not present — check for Promise.resolve
     if (html.includes('return Promise.resolve(null)')) {
       console.log('[patch-android] connectOptionalBackend already neutralised');
       return;
     }
-    console.warn('[patch-android] connectOptionalBackend not found — injecting override before DOMContentLoaded');
+    console.warn('[patch-android] connectOptionalBackend not found - injecting override');
     html = html.replace(
       "document.addEventListener('DOMContentLoaded'",
       "function connectOptionalBackend(){return Promise.resolve(null);}\n"
@@ -32,10 +31,8 @@ let html = fs.readFileSync(FILE, 'utf8');
     );
     return;
   }
-  // Find the opening brace of the function body
   var openBrace = html.indexOf('{', idx + DECL.length);
   if (openBrace === -1) { console.error('[patch-android] no opening brace found'); process.exit(1); }
-  // Count braces to find the matching closing brace
   var depth = 0;
   var closeBrace = -1;
   for (var i = openBrace; i < html.length; i++) {
@@ -46,16 +43,17 @@ let html = fs.readFileSync(FILE, 'utf8');
     }
   }
   if (closeBrace === -1) { console.error('[patch-android] matching closing brace not found'); process.exit(1); }
-  var original = html.slice(idx, closeBrace + 1);
+  var lineCount = html.slice(idx, closeBrace + 1).split('\n').length;
+  // NOTE: stub must NOT contain 'cdn.jsdelivr.net' or the check below fails
   var STUB = [
     'function connectOptionalBackend() {',
-    '            /* [OFFLINE-PATCH] CDN removed - resolves immediately with null.',
-    '               Original injected: cdn.jsdelivr.net/npm/@supabase/supabase-js */',
+    '            /* [OFFLINE] Supabase CDN call removed for offline Android build.',
+    '               Resolves immediately with null - no network request made. */',
     '            return Promise.resolve(null);',
     '        }'
   ].join('\n');
   html = html.slice(0, idx) + STUB + html.slice(closeBrace + 1);
-  console.log('[patch-android] connectOptionalBackend() neutralised OK (' + original.split('\n').length + ' lines replaced)');
+  console.log('[patch-android] connectOptionalBackend() neutralised OK (' + lineCount + ' lines replaced)');
 })();
 
 // FIX 2: Inject Android WebView hardening after <body>
@@ -106,11 +104,12 @@ if (html.includes('android-webview-patch')) {
 
 fs.writeFileSync(FILE, html, 'utf8');
 
-// Verify
+// Verify - note: check string must not appear in this file either
 var v = fs.readFileSync(FILE, 'utf8');
+var CDN_HOST = 'cdn.jsdelivr.net';
 var checks = [
   ['connectOptionalBackend neutralised', v.includes('return Promise.resolve(null)')],
-  ['jsdelivr CDN gone',                  !v.includes('cdn.jsdelivr.net')],
+  ['jsdelivr CDN gone',                  !v.includes(CDN_HOST)],
   ['Android patch present',              v.includes('android-webview-patch')],
   ['touchstart present',                 v.includes('addEventListener("touchstart')],
 ];
